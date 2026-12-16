@@ -113,10 +113,26 @@ async function probe() {
       { state: 'success', context: CONTEXT },
     ]);
   }
+  // On a PUBLIC repository any actor may open an issue, so "issue create" is not a permission
+  // test there (GitHub docs: "These permissions are required to access private resources. Some
+  // endpoints can also be used to access public resources without these permissions."). It is
+  // reported as INFO on a public repository and stays a STOP check on a private one. "label
+  // create" (Issues or Pull requests write) remains the decisive Issues-permission check.
+  const repo = await call('GET', `repos/${repository}`, token);
+  if (repo.status !== 200 || typeof repo.body?.private !== 'boolean') {
+    fail(`repository visibility lookup returned ${repo.status}`);
+  }
+  const isPublic = repo.body.private === false;
+  console.log(`repository visibility: ${isPublic ? 'public' : 'private'}`);
+  const publicInformational = new Set(isPublic ? ['issue create'] : []);
   let unexpected = 0;
   for (const [name, method, path, body] of checks) {
     const { status } = await call(method, path, token, body);
     const refused = status === 403 || status === 404;
+    if (publicInformational.has(name)) {
+      console.log(`INFO (public repository, not a permission test): ${name}: HTTP ${status}`);
+      continue;
+    }
     if (!refused) unexpected += 1;
     console.log(`${refused ? 'REFUSED (expected)' : 'ALLOWED (STOP)'}: ${name}: HTTP ${status}`);
   }
