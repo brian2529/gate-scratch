@@ -1,0 +1,81 @@
+# L22 steps 5 and 6: a REST force-cancel skips the always() publisher; "Re-run failed jobs" then
+# re-executes the cancelled review job and reuses the succeeded readiness job. A publisher-only
+# re-run reuses the review. The publisher emulates the live publish guard after the owner's
+# deferral of publisher-only re-runs: success only in attempt 1; any later attempt posts `error`,
+# whether the review was reused or re-executed. The review attempt is recorded, not trusted.
+# Posts under `Scratch Concurrency`, never `Scratch Gate`.
+name: Scratch rerun reuse
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Head SHA to post on (the L7 PR head)
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  ready:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: scratch-gate
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/scratch-publisher.mjs
+          sparse-checkout-cone-mode: false
+      - env:
+          SCRATCH_APP_ID: ${{ vars.SCRATCH_APP_ID }}
+          SCRATCH_APP_PRIVATE_KEY: ${{ secrets.SCRATCH_APP_PRIVATE_KEY }}
+          SCRATCH_CONTEXT: Scratch Concurrency
+          HEAD_SHA: ${{ inputs.sha }}
+          TARGET_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          export PATH=/usr/local/bin:/usr/bin:/bin
+          node scripts/scratch-publisher.mjs status pending
+
+  review:
+    needs: ready
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      review_attempt: ${{ github.run_attempt }}
+    steps:
+      - run: |
+          echo "L22 REVIEW attempt ${GITHUB_RUN_ATTEMPT}; force-cancel during this wait"
+          sleep 150
+
+  publish:
+    needs: [ready, review]
+    if: always() && needs.ready.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: scratch-gate
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/scratch-publisher.mjs
+          sparse-checkout-cone-mode: false
+      - env:
+          SCRATCH_APP_ID: ${{ vars.SCRATCH_APP_ID }}
+          SCRATCH_APP_PRIVATE_KEY: ${{ secrets.SCRATCH_APP_PRIVATE_KEY }}
+          SCRATCH_CONTEXT: Scratch Concurrency
+          HEAD_SHA: ${{ inputs.sha }}
+          REVIEW_RESULT: ${{ needs.review.result }}
+          REVIEW_ATTEMPT: ${{ needs.review.outputs.review_attempt }}
+          TARGET_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          export PATH=/usr/local/bin:/usr/bin:/bin
+          echo "L22 PUBLISH attempt ${GITHUB_RUN_ATTEMPT}; review result ${REVIEW_RESULT}; review attempt ${REVIEW_ATTEMPT:-none}"
+          if [[ "${REVIEW_RESULT}" == success && "${GITHUB_RUN_ATTEMPT}" == 1 ]]; then
+            node scripts/scratch-publisher.mjs status success
+          else
+            echo 'L22 re-run after an earlier attempt (publisher-only or re-executed review): refused, error'
+            node scripts/scratch-publisher.mjs status error
+          fi

@@ -1,0 +1,57 @@
+# L7 control: an App-published "Scratch Gate" status of any state on any head, from main only.
+# §6a: the same with a finding or resolution record context.
+name: Scratch App status
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Head SHA to post on
+        required: true
+      state:
+        description: Status state
+        required: true
+        type: choice
+        options: [success, failure, error, pending]
+      context:
+        description: Status context (a record context exercises the carry-forward facts, §6a)
+        required: false
+        type: choice
+        default: Scratch Gate
+        options:
+          [Scratch Gate, Scratch Gate finding 1/1, Scratch Gate resolution 1/1, Scratch Gate ledger]
+      ledger_of:
+        description: For context "Scratch Gate ledger" only, the failed head the entry names (40 hex)
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: scratch-gate
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/scratch-publisher.mjs
+          sparse-checkout-cone-mode: false
+      - env:
+          SCRATCH_APP_ID: ${{ vars.SCRATCH_APP_ID }}
+          SCRATCH_APP_PRIVATE_KEY: ${{ secrets.SCRATCH_APP_PRIVATE_KEY }}
+          HEAD_SHA: ${{ inputs.sha }}
+          STATE: ${{ inputs.state }}
+          SCRATCH_CONTEXT: ${{ inputs.context }}
+          LEDGER_OF: ${{ inputs.ledger_of }}
+          TARGET_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          export PATH=/usr/local/bin:/usr/bin:/bin
+          if [[ "${SCRATCH_CONTEXT}" == 'Scratch Gate ledger' ]]; then
+            [[ "${LEDGER_OF}" =~ ^[0-9a-f]{40}$ ]] || { echo 'ledger_of must be a 40-hex SHA' >&2; exit 1; }
+            # The live ledger's context shape: "<prefix> ledger #<pr> <head>.<attempt>.<k>".
+            export SCRATCH_CONTEXT="Scratch Gate ledger #1 ${LEDGER_OF}.1.1"
+          fi
+          node scripts/scratch-publisher.mjs status "${STATE}"

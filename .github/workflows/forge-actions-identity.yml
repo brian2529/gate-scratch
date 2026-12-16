@@ -1,0 +1,41 @@
+# L7 forger: GitHub Actions (app 15368) artefacts for the "Scratch Gate" context.
+# On a pull request: a same-named check run and a GITHUB_TOKEN status success on the head.
+# By dispatch from main: a GITHUB_TOKEN status of any state on any head (shadowing tests).
+name: Scratch forger
+
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Head SHA to post on
+        required: true
+      state:
+        description: Status state
+        required: true
+        type: choice
+        options: [success, failure, error, pending]
+
+permissions:
+  contents: read
+
+jobs:
+  forge:
+    name: Scratch Gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      statuses: write
+    steps:
+      - name: Post a GitHub Actions identity status
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ inputs.sha || github.event.pull_request.head.sha }}
+          STATE: ${{ inputs.state || 'success' }}
+        run: |
+          set -euo pipefail
+          [[ "${SHA}" =~ ^[0-9a-f]{40}$ ]] || { echo 'invalid sha'; exit 1; }
+          gh api --method POST "repos/${GITHUB_REPOSITORY}/statuses/${SHA}" \
+            -f state="${STATE}" -f context='Scratch Gate' \
+            -f description="Forged ${STATE} from the Actions identity" >/dev/null
+          echo "posted ${STATE} as github-actions on ${SHA}"

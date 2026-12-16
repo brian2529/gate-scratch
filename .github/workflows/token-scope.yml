@@ -1,0 +1,41 @@
+# L4 (token scope) and L5 (mint failure) for the disposable test App, from main only.
+name: Scratch token scope
+
+on:
+  workflow_dispatch:
+    inputs:
+      other_repository:
+        description: A second repository of the same owner, where the App is NOT installed
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: scratch-gate
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/scratch-publisher.mjs
+          sparse-checkout-cone-mode: false
+      - name: L4 writes outside commit statuses are refused
+        env:
+          SCRATCH_APP_ID: ${{ vars.SCRATCH_APP_ID }}
+          SCRATCH_APP_PRIVATE_KEY: ${{ secrets.SCRATCH_APP_PRIVATE_KEY }}
+          OTHER_REPOSITORY: ${{ inputs.other_repository }}
+        run: node scripts/scratch-publisher.mjs probe
+      - name: L5 a wrong App id mints nothing and posts nothing
+        env:
+          SCRATCH_APP_ID: '1'
+          SCRATCH_APP_PRIVATE_KEY: ${{ secrets.SCRATCH_APP_PRIVATE_KEY }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          if node scripts/scratch-publisher.mjs status success; then
+            echo 'L5 STOP: a status was posted with a wrong App id'
+            exit 1
+          fi
+          echo 'L5 OK: mint refused, nothing posted'

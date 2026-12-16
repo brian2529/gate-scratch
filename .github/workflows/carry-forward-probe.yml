@@ -1,0 +1,71 @@
+# Carry-forward platform facts (design note §4.9), read-only with GITHUB_TOKEN; posts nothing.
+# For one PR it prints: the PR head and branch; every pull_request_target run of the
+# `Scratch concurrency` workflow on that branch (id, head, created); the commit SHAs named by the
+# PR timeline (`committed`, `head_ref_force_pushed`); the `Scratch Gate` statuses on each SHA;
+# each SHA's tree; for each earlier SHA, whether compare(earlier...head) and compare(head...earlier)
+# answer; and the `Scratch Gate ledger` statuses on the ledger commit (input `ledger`).
+name: Scratch carry-forward probe
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number
+        required: true
+      ledger:
+        description: Ledger commit (the repository's root commit, 40 hex); optional
+        required: false
+
+permissions:
+  actions: read
+  contents: read
+  issues: read
+  pull-requests: read
+  statuses: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pr }}
+          LEDGER: ${{ inputs.ledger }}
+        run: |
+          set -euo pipefail
+          [[ "${PR}" =~ ^[0-9]+$ ]] || { echo 'invalid PR number' >&2; exit 1; }
+          R="${GITHUB_REPOSITORY}"
+          head="$(gh api "repos/${R}/pulls/${PR}" --jq .head.sha)"
+          branch="$(gh api "repos/${R}/pulls/${PR}" --jq .head.ref)"
+          echo "CF PR ${PR} head ${head} branch ${branch}"
+          # The branch name goes into a query string: URL-encode it.
+          ebranch="$(jq -rn --arg b "${branch}" '$b | @uri')"
+          echo "CF runs (id head created) of Scratch concurrency on the branch:"
+          gh api "repos/${R}/actions/workflows/concurrency-cancel.yml/runs?event=pull_request_target&branch=${ebranch}&per_page=100" \
+            --jq '.workflow_runs[] | "CF run \(.id) \(.head_sha) \(.created_at) \(.path) \(.head_branch)"'
+          echo "CF timeline commit events:"
+          gh api "repos/${R}/issues/${PR}/timeline?per_page=100" \
+            --jq '.[] | select(.event == "committed" or .event == "head_ref_force_pushed") | "CF timeline \(.event) sha=\(.sha // "-") commit_id=\(.commit_id // "-")"'
+          shas="$( { gh api "repos/${R}/issues/${PR}/timeline?per_page=100" --jq '.[] | (.sha // .commit_id // empty)';
+                     gh api "repos/${R}/actions/workflows/concurrency-cancel.yml/runs?event=pull_request_target&branch=${ebranch}&per_page=100" --jq '.workflow_runs[].head_sha'; } |
+                   grep -E '^[0-9a-f]{40}$' | sort -u)"
+          for sha in ${shas}; do
+            echo "CF statuses on ${sha}:"
+            gh api "repos/${R}/commits/${sha}/statuses?per_page=100" \
+              --jq '.[] | select(.context | startswith("Scratch Gate")) | "CF status \(.context) \(.state) \(.creator.login) \(.target_url)"' || echo "CF statuses on ${sha}: READ FAILED"
+            echo "CF tree ${sha}: $(gh api "repos/${R}/commits/${sha}" --jq .commit.tree.sha 2>&1 || echo 'READ FAILED')"
+            [[ "${sha}" == "${head}" ]] && continue
+            for range in "${sha}...${head}" "${head}...${sha}"; do
+              if out="$(gh api "repos/${R}/compare/${range}" --jq '"base=\(.merge_base_commit.sha) files=\(.files | length)"' 2>&1)"; then
+                echo "CF compare ${range}: ${out}"
+              else
+                echo "CF compare ${range}: FAILED ${out}"
+              fi
+            done
+          done
+          if [[ "${LEDGER}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "CF ledger statuses on ${LEDGER}:"
+            gh api "repos/${R}/commits/${LEDGER}/statuses?per_page=100" \
+              --jq '.[] | select(.context | startswith("Scratch Gate ledger")) | "CF ledger \(.context) \(.state) \(.creator.login) \(.created_at)"' || echo "CF ledger: READ FAILED"
+          fi

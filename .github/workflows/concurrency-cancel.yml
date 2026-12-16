@@ -1,0 +1,42 @@
+# L22: a same-head event must queue behind a running gate run, never cancel it (cancel-in-progress
+# false, group keyed on PR number and head SHA), and a manual cancellation leaves the head with a
+# pending-only attempt. Posts under its own context `Scratch Concurrency`, never `Scratch Gate`.
+name: Scratch concurrency
+
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize]
+
+concurrency:
+  group: scratch-gate-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: scratch-gate
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.base.sha }}
+          sparse-checkout: scripts/scratch-publisher.mjs
+          sparse-checkout-cone-mode: false
+      - env:
+          SCRATCH_APP_ID: ${{ vars.SCRATCH_APP_ID }}
+          SCRATCH_APP_PRIVATE_KEY: ${{ secrets.SCRATCH_APP_PRIVATE_KEY }}
+          SCRATCH_CONTEXT: Scratch Concurrency
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          TARGET_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          export PATH=/usr/local/bin:/usr/bin:/bin
+          echo "L22 START run ${GITHUB_RUN_ID} attempt ${GITHUB_RUN_ATTEMPT} head ${HEAD_SHA} at $(date -u +%FT%TZ)"
+          node scripts/scratch-publisher.mjs status pending
+          sleep 120
+          node scripts/scratch-publisher.mjs status success
+          echo "L22 END run ${GITHUB_RUN_ID} at $(date -u +%FT%TZ)"

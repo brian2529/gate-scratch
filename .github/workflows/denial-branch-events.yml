@@ -1,0 +1,28 @@
+# L2: every branch-controlled event must be refused by the environment's main-only policy.
+# Expected: the job never starts its steps ("not allowed to deploy to scratch-gate").
+name: Scratch denial
+
+on:
+  pull_request:
+  push:
+    branches-ignore: [main]
+    tags: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  must-be-refused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: scratch-gate
+    steps:
+      - name: Reaching this step is a failure of L2
+        env:
+          SCRATCH_APP_PRIVATE_KEY: ${{ secrets.SCRATCH_APP_PRIVATE_KEY }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+        run: |
+          echo "L2 STOP: ${EVENT} on ${REF} was admitted (secret present: $([[ -n "${SCRATCH_APP_PRIVATE_KEY}" ]] && echo yes || echo no))"
+          exit 1

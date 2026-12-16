@@ -1,0 +1,41 @@
+# L12 part 2: are a job's outputs delivered to a dependent always() job when the job fails, or
+# when the run is cancelled after the output was written?
+name: Scratch outputs after failure
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: fail, or cancel (cancel the run by hand during the 120-second wait)
+        required: true
+        type: choice
+        options: [fail, cancel]
+
+permissions:
+  contents: read
+
+jobs:
+  producer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      verdict: ${{ steps.write.outputs.verdict }}
+    steps:
+      - id: write
+        run: echo 'verdict={"complete":true,"value":"synthetic"}' >> "${GITHUB_OUTPUT}"
+      - name: End without success
+        env:
+          MODE: ${{ inputs.mode }}
+        run: |
+          if [[ "${MODE}" == cancel ]]; then sleep 120; fi
+          exit 1
+  consumer:
+    needs: producer
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULT: ${{ needs.producer.result }}
+          VERDICT: ${{ needs.producer.outputs.verdict }}
+        run: echo "producer result=${RESULT}; output delivered=$([[ -n "${VERDICT}" ]] && echo yes || echo no)"

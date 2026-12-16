@@ -1,0 +1,37 @@
+# V5 platform evidence: the key-holding job runs only for pull_request_target; a manual dispatch
+# runs only the keyless diagnostic job, and only from main by the repository owner. Nothing here
+# posts a status. Compare the deployments of `scratch-gate` before and after each run.
+name: Scratch dispatch restriction
+
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  keyed:
+    if: github.event_name == 'pull_request_target'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: scratch-gate
+    steps:
+      - run: echo "V5 KEYED job ran for ${GITHUB_EVENT_NAME} on ${GITHUB_REF}"
+
+  diagnostic:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.actor == github.repository_owner &&
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - env:
+          SECRET_VISIBLE: ${{ secrets.SCRATCH_APP_PRIVATE_KEY != '' }}
+        run: |
+          echo "V5 DIAGNOSTIC job ran for ${GITHUB_EVENT_NAME} on ${GITHUB_REF} by ${GITHUB_ACTOR}"
+          echo "V5 environment secret visible outside the environment: ${SECRET_VISIBLE}"

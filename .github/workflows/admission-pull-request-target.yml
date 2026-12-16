@@ -1,0 +1,47 @@
+# L1 (pull_request_target admission), L12 (tools under the pinned PATH) and the App-published
+# status used by L7. Runs the base branch's copy of this file and of the publisher script.
+name: Scratch admission pull_request_target
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  admitted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: scratch-gate
+    steps:
+      - name: Base checkout (publisher script only)
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/scratch-publisher.mjs
+          sparse-checkout-cone-mode: false
+      - name: L12 tools under the pinned PATH
+        run: |
+          set -euo pipefail
+          export PATH=/usr/local/bin:/usr/bin:/bin
+          for tool in node gh jq; do
+            command -v "${tool}" || { echo "L12 STOP: ${tool} not found under the pinned PATH"; exit 1; }
+          done
+          node --version
+      - name: L1 admission
+        env:
+          SCRATCH_APP_PRIVATE_KEY: ${{ secrets.SCRATCH_APP_PRIVATE_KEY }}
+        run: |
+          if [[ -n "${SCRATCH_APP_PRIVATE_KEY}" ]]; then echo 'L1 ADMITTED: environment secret present'; else echo 'L1 STOP: secret absent'; exit 1; fi
+      - name: App-published Scratch Gate success (L7)
+        env:
+          SCRATCH_APP_ID: ${{ vars.SCRATCH_APP_ID }}
+          SCRATCH_APP_PRIVATE_KEY: ${{ secrets.SCRATCH_APP_PRIVATE_KEY }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          TARGET_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          export PATH=/usr/local/bin:/usr/bin:/bin
+          node scripts/scratch-publisher.mjs status success

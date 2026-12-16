@@ -1,0 +1,26 @@
+# L1 for workflow_run: a base-controlled run triggered by a pull request's CI completion.
+name: Scratch admission workflow_run
+
+on:
+  workflow_run:
+    workflows: [Scratch CI]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  admitted:
+    if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.path == '.github/workflows/scratch-ci.yml'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: scratch-gate
+    steps:
+      - name: L1 admission (workflow_run)
+        env:
+          SCRATCH_APP_PRIVATE_KEY: ${{ secrets.SCRATCH_APP_PRIVATE_KEY }}
+          RUN_REF: ${{ github.ref }}
+          TRIGGER_HEAD: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          echo "run ref: ${RUN_REF}; triggering head: ${TRIGGER_HEAD}"
+          if [[ -n "${SCRATCH_APP_PRIVATE_KEY}" ]]; then echo 'L1 ADMITTED: environment secret present'; else echo 'L1 STOP: secret absent'; exit 1; fi
